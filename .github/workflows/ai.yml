@@ -48,6 +48,13 @@ on:
   #   pedindo `go`. `auto_advance: false` em .github/ai-workflows.yml desliga.
   repository_dispatch:
     types: [ai-implement, ai-sub-task, ai-advance]
+  # Selo de configuracao: uma vez por dia, e sob demanda pelo botao Run
+  # workflow, o router confere este repositorio com o doctor e grava o estado
+  # no bucket de evidencias, de onde o selo do README o le. Nenhuma etapa
+  # roda nesses dois eventos.
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
 
 # Uniao das permissoes pedidas pelas etapas. Um reutilizavel nunca recebe mais
 # do que o chamador concede, por isso todas ficam aqui.

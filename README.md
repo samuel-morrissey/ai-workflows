@@ -1,5 +1,7 @@
 # ai-workflows
 
+[![ai-workflows](https://img.shields.io/endpoint?url=https%3A%2F%2Ffiles.caravelasistemas.com.br%2Fpublic%2Fsamuel-morrissey%2Fai-workflows%2Fai-workflows.json)](https://github.com/samuel-morrissey/ai-workflows/actions/workflows/ai.yml)
+
 Workflows reutilizáveis do GitHub Actions que levam o fluxo de issues da Caravela para o Claude: triagem, refinamento, quebra em sub-tasks e implementação. As skills que cada etapa roda moram aqui também, em `skills/`, publicadas como o plugin `samuel-morrissey-skills` do marketplace `samuel-morrissey-ai-workflows` (este repositório é o marketplace). Workflow e skill mudam juntos, num só PR.
 
 Cada repositório da organização tem um único arquivo, `.github/workflows/ai.yml`. Ele chama o `router.yml` daqui, e o router escolhe a etapa que o evento aciona.
@@ -257,7 +259,7 @@ O que cada parte deste repositório alcança depois do merge em `main`:
 | Parte | Quem usa | Chega quando |
 | --- | --- | --- |
 | `.github/workflows/*.yml` | os `ai.yml` dos consumidores, por `@main` | na próxima run, sem fazer nada |
-| `scripts/doctor.py` | você, pelo checkout ou pelo `curl` de `main`; a skill `setup-repo`; o job `check-caller` | na próxima execução, sem fazer nada |
+| `scripts/doctor.py` | você, pelo checkout ou pelo `curl` de `main`; a skill `setup-repo`; os jobs `check-caller` e `status` | na próxima execução, sem fazer nada |
 | `skills/*` e `.claude-plugin/` | o Claude Code da sua máquina, pelo plugin `samuel-morrissey-skills` | só depois de subir a versão e atualizar o plugin |
 
 O plugin é instalado por versão: o Claude Code guarda uma cópia do repositório no commit da versão em `.claude-plugin/plugin.json` e só troca essa cópia quando a versão muda. Por isso, todo PR que altera uma skill sobe a versão no `plugin.json` (patch para correção de texto, minor para skill nova ou comportamento novo). Sem isso, o `/plugin` update não traz nada.
@@ -472,7 +474,7 @@ python3 scripts/doctor.py fix samuel-morrissey/life-os --only ai-yml,vars
 | `topic` | topic `ai-workflows` no repositório, que é o inventário do `--all` | adiciona |
 | `bucket` | a URL pública responde HTTP | nada: só informativo |
 
-Estados: `ok`, `falta`, `diverge`, `manual` (exige humano; o relatório traz o comando ou a skill) e `info`. Saída 0 quando tudo é `ok` ou `info`, 1 quando há algo a corrigir, 2 em erro de acesso. `--json` imprime o relatório em JSON, para a skill `setup-repo` e para o job do router. `--only item,item` restringe aos itens dados.
+Estados: `ok`, `falta`, `diverge`, `manual` (exige humano; o relatório traz o comando ou a skill) e `info`. Saída 0 quando tudo é `ok` ou `info`, 1 quando há algo a corrigir, 2 em erro de acesso. `--json` imprime o relatório em JSON, para a skill `setup-repo` e para os jobs do router. `--only item,item` restringe aos itens dados. `--badge <arquivo>` e `--from-workflow` são do [selo de configuração](#selo-de-configuração).
 
 Os valores do dono vêm de um `.env` fora de qualquer repositório, `~/.config/ai-workflows/config.env` (ou o caminho em `AI_WORKFLOWS_CONFIG`):
 
@@ -490,6 +492,34 @@ O GitHub não devolve o valor de um secret, então o `doctor` confirma a existê
 Os testes das partes puras do script (leitor do arquivo de configuração, extração dos inputs inline, `config.env`, comparação e relatório) rodam com `python3 scripts/test_doctor.py`, que também inclui os de `scripts/test_workflows.py` (o passo de comentário de falha dos workflows reutilizáveis, rodado num bash com um `gh` falso) e os das outras suítes listadas em [Testar](#testar).
 
 Os labels do fluxo (`needs-triage`, `ready-for-agent`, `awaiting-reply`, `awaiting-pr-review`, `deferred`, `priority`...) são criados de uma vez pelo `doctor fix`, com a cor e a descrição da `issue-labeling`. Sem o `doctor`, as skills criam os que faltarem na hora de aplicar, e os workflows criam `work-in-progress`, `go` e `undo`. Um label que já existia com outra cor ou descrição só é corrigido pelo `doctor`: as skills nunca editam label.
+
+### Selo de configuração
+
+O README de um repositório pode mostrar se o fluxo está configurado nele:
+
+| Selo | Quer dizer |
+| --- | --- |
+| `configurado` (verde) | todo item do `doctor` saiu `ok` ou `info` |
+| `desatualizado` (laranja) | o `ai.yml` difere do modelo daqui (`ai-yml` em `diverge`, ou em `manual` com o PR de atualização esperando o merge). Vence os outros itens |
+| `incompleto` (vermelho) | outro item saiu `falta`, `diverge` ou `manual` (secret ausente, label fora do canônico, `.github/ai-workflows.yml` inválido...) |
+
+A data ao lado do estado é a da última conferência, em UTC. Selo com data velha quer dizer que a conferência parou de rodar, não que o estado ainda vale.
+
+Quem confere é o job `status` do router. O `ai.yml` o aciona uma vez por dia (`schedule`) e pelo botão **Run workflow** da aba Actions (`workflow_dispatch`); nenhuma etapa roda nesses dois eventos. O job roda `doctor check` no próprio repositório, grava o resultado no bucket de evidências, em `<owner>/<repo>/ai-workflows.json`, e mostra o relatório no job summary, junto com a linha de Markdown do selo, pronta para colar no README:
+
+```markdown
+[![ai-workflows](https://img.shields.io/endpoint?url=<URL pública do arquivo, codificada>)](https://github.com/<owner>/<repo>/actions/workflows/ai.yml)
+```
+
+A imagem é do [endpoint do shields.io](https://shields.io/badges/endpoint-badge), que lê o arquivo do bucket. O job só lê o repositório, nunca falha a run (erro vira aviso) e não abre PR: isso continua com o `check-caller`.
+
+- **Sem bucket** com URL pública não há onde publicar: o estado sai só no job summary, e o repositório fica sem selo.
+- **Secrets e variáveis:** o token de um workflow não os lista. O job diz ao `doctor` quais chegaram a ele (`--from-workflow`: `DOCTOR_SECRET_<NOME>=true` e `DOCTOR_VAR_<NOME>=<valor>` no ambiente), e os itens `secrets` e `vars` saem com o nível `workflow`.
+- **Repositório privado:** o arquivo fica público, num caminho previsível. Ele traz só o estado e a data, mas confirma que o repositório existe a quem souber o nome.
+- **`ai.yml` de antes do selo** não tem o `schedule`: o job não roda, e não há selo até o merge do PR de atualização.
+- **Agenda desligada:** o GitHub desliga o `schedule` de um repositório público sem atividade por 60 dias. A data do selo para de andar; o botão **Run workflow** religa.
+
+À mão, `python3 scripts/doctor.py check <owner/repo> --badge <arquivo>` grava o mesmo arquivo e imprime a linha do selo, sem publicar nada.
 
 ## Evidências e QA
 
@@ -628,7 +658,7 @@ Para cada etapa com métricas, a saída traz quantas runs entraram e uma linha p
 
 ## Testar
 
-Os testes dos scripts e dos passos dos workflows rodam sem rede e sem `gh` com `python3 scripts/test_doctor.py`, que importa as outras suítes: `scripts/test_workflows.py`, `scripts/test_sub_tasks.py`, `scripts/test_responsible.py`, `scripts/test_undo.py` (o destino `issue-undo` do router, a reversão da triagem, do refinamento e da quebra e as recusas do `undo`, com um GitHub falso), `scripts/test_advance.py` (o encadeamento: os destinos do router para o `ai-advance`, o tipo novo no `ai.yml` e o `doctor` apontando a cópia antiga, a leitura de `auto_advance`, o dispatch da etapa seguinte e o comentário que pede `go` quando ele falha, e o `undo` durante uma etapa encadeada, com um GitHub falso) e `scripts/test_metrics.py` (o passo de métricas nas 7 etapas: posição e condição, todo passo com grupo no mapeamento, o `id:` da action e o `execution_file` e o `--max-turns` repassados, e o `run` da action num bash com uma API de jobs falsa, inclusive fora do ar, e com sessões de exemplo: `success`, `error_max_turns`, sem `result`, ausente ou ilegível, com subagentes concluídos, cortados, em paralelo, aninhados e sem `timestamp`; a transcrição no artifact `transcript`: publicada em repositório privado, também com o arquivo ilegível, e não publicada no público, sem `execution_file` ou com o upload falhando, sempre com o `metrics` e sem falhar o passo; e o `scripts/metrics.py` da [comparação entre runs](#comparar-runs), com um `gh` falso servindo runs e artifacts: mediana e p90 por grupo e por métrica da sessão, células só com estados, runs sem artifact, com `schema_version` desconhecido ou ilegíveis, re-runs, a flag `--runs`, sem métricas e com o `gh` falhando).
+Os testes dos scripts e dos passos dos workflows rodam sem rede e sem `gh` com `python3 scripts/test_doctor.py`, que importa as outras suítes: `scripts/test_workflows.py`, `scripts/test_sub_tasks.py`, `scripts/test_responsible.py`, `scripts/test_undo.py` (o destino `issue-undo` do router, a reversão da triagem, do refinamento e da quebra e as recusas do `undo`, com um GitHub falso), `scripts/test_status.py` (o selo de configuração: o destino `status` do router, a agenda no `ai.yml`, os três estados do selo no `doctor` e o passo que o publica, num bash com `gh`, `aws` e `doctor` falsos), `scripts/test_advance.py` (o encadeamento: os destinos do router para o `ai-advance`, o tipo novo no `ai.yml` e o `doctor` apontando a cópia antiga, a leitura de `auto_advance`, o dispatch da etapa seguinte e o comentário que pede `go` quando ele falha, e o `undo` durante uma etapa encadeada, com um GitHub falso) e `scripts/test_metrics.py` (o passo de métricas nas 7 etapas: posição e condição, todo passo com grupo no mapeamento, o `id:` da action e o `execution_file` e o `--max-turns` repassados, e o `run` da action num bash com uma API de jobs falsa, inclusive fora do ar, e com sessões de exemplo: `success`, `error_max_turns`, sem `result`, ausente ou ilegível, com subagentes concluídos, cortados, em paralelo, aninhados e sem `timestamp`; a transcrição no artifact `transcript`: publicada em repositório privado, também com o arquivo ilegível, e não publicada no público, sem `execution_file` ou com o upload falhando, sempre com o `metrics` e sem falhar o passo; e o `scripts/metrics.py` da [comparação entre runs](#comparar-runs), com um `gh` falso servindo runs e artifacts: mediana e p90 por grupo e por métrica da sessão, células só com estados, runs sem artifact, com `schema_version` desconhecido ou ilegíveis, re-runs, a flag `--runs`, sem métricas e com o `gh` falhando).
 
 Para testar o fluxo de ponta a ponta:
 
@@ -646,9 +676,9 @@ Problemas comuns:
 
 ## Como funciona
 
-- `ai.yml` (em cada repositório, idêntico ao daqui): declara os gatilhos (`on:`) e as permissões, que o GitHub exige no chamador, lê as variáveis do bucket e repassa os secrets pelo nome. Nenhum valor do projeto mora nele.
+- `ai.yml` (em cada repositório, idêntico ao daqui): declara os gatilhos (`on:`), inclusive a agenda diária do [selo de configuração](#selo-de-configuração), e as permissões, que o GitHub exige no chamador, lê as variáveis do bucket e repassa os secrets pelo nome. Nenhum valor do projeto mora nele.
 - `.github/ai-workflows.yml` (em cada repositório): os comandos do projeto. `issue-remote-implement.yml` e `issue-sub-task.yml` o leem depois do checkout e, quando existe, ele vence os inputs do `ai.yml`.
-- `router.yml`: um job por etapa, mais o `check-caller`, que confere o `ai.yml` do chamador contra o modelo daqui e abre o PR de atualização quando ele diverge. O `if` do job decide se o evento é daquela etapa, e o `uses` chama o workflow dela, passando o secret pelo nome. Mudar uma regra aqui muda para todos os repositórios.
+- `router.yml`: um job por etapa, mais o `check-caller`, que confere o `ai.yml` do chamador contra o modelo daqui e abre o PR de atualização quando ele diverge, e o `status`, que uma vez por dia roda o `doctor` no chamador e publica o [selo de configuração](#selo-de-configuração). O `if` do job decide se o evento é daquela etapa, e o `uses` chama o workflow dela, passando o secret pelo nome. Mudar uma regra aqui muda para todos os repositórios.
 - `pr-merged.yml` e `pr-closed.yml`: os dois destinos do PR fechado, sem agente, só com `gh`. Os dois leem os `Closes`/`Fixes`/`Resolves` do corpo do PR. O `pr-merged.yml` fecha os issues quando o merge é fora da branch padrão. O `pr-closed.yml`, no PR fechado sem merge, devolve o `awaiting-pr-review` ao estado de antes do PR, a exceção da regra 2 da `issue-labeling`.
 - `issue-undo.yml`: o destino do label `undo`, sem agente, só com `gh`. A regra mora em `scripts/undo.py`, pela action `undo`: a última etapa sai dos comentários de etapa do issue (`## Triagem`, `## Refinamento`, `## Quebra`), e cada comentário de reversão a cancela. A triagem, o refinamento e a quebra chamam a mesma action no fim da rodada (passo "Processar undo da rodada"), para o `undo` que chegou durante ela. É a outra exceção da regra 2 da `issue-labeling`.
 - `pr-fix.yml`: a correção de PR. Resolve o PR do evento (recusa PR fechado ou de fork), coloca `work-in-progress` no PR, faz o checkout da head com histórico completo e roda o Claude com a skill `pr-fix`, com as mesmas actions de ambiente e de evidências da implementação.

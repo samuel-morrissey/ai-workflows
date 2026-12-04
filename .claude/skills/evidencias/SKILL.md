@@ -46,6 +46,11 @@ O `doctor` e o `sub_tasks` falam com o GitHub pelo `gh`. No fluxo remoto, o
 token do workflow ja esta em `GH_TOKEN` e o repositorio em `GH_REPO`. Esse
 token nao lista secrets nem variaveis: os itens `secrets` e `vars` do
 `doctor` saem como `manual` no runner, e isso e esperado, nao e defeito.
+Com `--from-workflow` eles saem do ambiente (`DOCTOR_SECRET_<NOME>=true`,
+`DOCTOR_VAR_<NOME>=<valor>`), como no job `status` do router.
+
+Para o selo de configuracao, `--badge "$RUNNER_TEMP/badge.json"` grava o
+arquivo do selo e soma a linha `selo:` ao relatorio; mostre os dois.
 
 ## Dados e acesso
 

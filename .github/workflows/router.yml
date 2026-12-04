@@ -248,6 +248,122 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit 0
 
+  # Selo de configuracao. Uma vez por dia (`schedule` do ai.yml) e sob demanda
+  # (`workflow_dispatch`, o botao Run workflow), roda o doctor
+  # (scripts/doctor.py check) no proprio consumidor e grava o resultado no
+  # bucket de evidencias, em <owner>/<repo>/ai-workflows.json, no formato do
+  # endpoint do shields.io. O selo do README le esse arquivo: `configurado`,
+  # `desatualizado` (o ai.yml difere do modelo) ou `incompleto` (falta outro
+  # item), mais a data da conferencia. A linha de Markdown do selo sai no job
+  # summary.
+  #
+  # O token do workflow nao lista secrets nem variaveis. O job diz ao doctor
+  # quais chegaram a ele (`--from-workflow`): cada secret pelo nome, so se
+  # veio preenchido ou nao, e as variaveis que o ai.yml repassa como input.
+  #
+  # Sem bucket com URL publica nao ha onde publicar: o estado fica so no job
+  # summary. O job so le o repositorio, nao abre PR (isso e do check-caller)
+  # e nunca falha a run: erro vira aviso. Nenhuma etapa roda nesses dois
+  # eventos.
+  status:
+    name: Status
+    if: >
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ${{ inputs.runs_on || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Publicar o selo de configuracao
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ inputs.ai_workflows_ref }}
+          DOCTOR_VAR_EVIDENCE_BUCKET: ${{ inputs.evidence_bucket }}
+          DOCTOR_VAR_EVIDENCE_PUBLIC_URL: ${{ inputs.evidence_public_url }}
+          DOCTOR_VAR_EVIDENCE_ENDPOINT: ${{ inputs.evidence_endpoint }}
+          DOCTOR_VAR_AI_APP_CLIENT_ID: ${{ inputs.app_client_id }}
+          DOCTOR_SECRET_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          DOCTOR_SECRET_EVIDENCE_ACCESS_KEY_ID: ${{ secrets.EVIDENCE_ACCESS_KEY_ID != '' }}
+          DOCTOR_SECRET_EVIDENCE_SECRET_ACCESS_KEY: ${{ secrets.EVIDENCE_SECRET_ACCESS_KEY != '' }}
+          DOCTOR_SECRET_PROJECT_ENV: ${{ secrets.PROJECT_ENV != '' }}
+          DOCTOR_SECRET_AI_APP_PRIVATE_KEY: ${{ secrets.AI_APP_PRIVATE_KEY != '' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.EVIDENCE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.EVIDENCE_SECRET_ACCESS_KEY }}
+        run: |
+          set +e
+          SRC="repos/samuel-morrissey/ai-workflows/contents"
+          RAW="Accept: application/vnd.github.raw"
+          DIR="$RUNNER_TEMP/ai-status"
+          rm -rf "$DIR"; mkdir -p "$DIR"
+          if ! gh api "$SRC/scripts/doctor.py?ref=$REF" -H "$RAW" > "$DIR/doctor.py"; then
+            echo "::warning::status: nao foi possivel baixar o doctor de samuel-morrissey/ai-workflows@$REF; selo nao atualizado."
+            exit 0
+          fi
+          # O doctor importa os modulos que ficam ao lado dele (veja o
+          # check-caller).
+          for MODULO in web_domains.py related.py; do
+            gh api "$SRC/scripts/$MODULO?ref=$REF" -H "$RAW" > "$DIR/$MODULO" 2>/dev/null \
+              || rm -f "$DIR/$MODULO"
+          done
+          python3 -I "$DIR/doctor.py" check "$GH_REPO" --ref "$REF" --from-workflow --json \
+            --badge "$DIR/badge.json" > "$DIR/report.json" 2> "$DIR/doctor.err"
+          if [ "$?" -eq 2 ] || [ ! -s "$DIR/badge.json" ] || [ ! -s "$DIR/report.json" ]; then
+            echo "::warning::status: o doctor nao conseguiu conferir $GH_REPO ($(tr '\n' ' ' < "$DIR/doctor.err" | cut -c1-300)); selo nao atualizado."
+            exit 0
+          fi
+          field() {
+            python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["badge"][sys.argv[2]])' "$DIR/report.json" "$1"
+          }
+          BUCKET="$(field bucket)"; ENDPOINT="$(field endpoint)"; OBJECT="$(field object)"
+          URL="$(field url)"; MARKDOWN="$(field markdown)"
+          MESSAGE="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["message"])' "$DIR/badge.json")"
+          echo "::notice title=ai-workflows::$GH_REPO: $MESSAGE"
+          PUBLISHED=""
+          if [ -z "$URL" ]; then
+            NOTE="Sem bucket com URL publica (EVIDENCE_BUCKET e EVIDENCE_PUBLIC_URL): o selo nao foi publicado."
+          elif [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            NOTE="Secrets EVIDENCE_ACCESS_KEY_ID/EVIDENCE_SECRET_ACCESS_KEY ausentes: o selo nao foi publicado."
+            echo "::warning::status: $NOTE"
+          else
+            ARGS=()
+            if [ -n "$ENDPOINT" ]; then
+              ARGS+=(--endpoint-url "$ENDPOINT"); export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}"
+            else
+              export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
+            fi
+            if aws s3 cp "$DIR/badge.json" "${BUCKET%/}/${OBJECT}" --no-progress \
+                 --content-type application/json --cache-control "max-age=300" "${ARGS[@]}"; then
+              PUBLISHED=1
+              NOTE="Selo publicado em $URL"
+            else
+              NOTE="Upload para ${BUCKET} falhou: o selo nao foi atualizado."
+              echo "::warning::status: $NOTE"
+            fi
+          fi
+          {
+            echo "## ai-workflows: $MESSAGE"
+            echo
+            echo "| Item | Estado | Detalhe |"
+            echo "| --- | --- | --- |"
+            python3 -I -c 'import json, sys
+          for f in json.load(open(sys.argv[1]))["findings"]:
+              print("| `%s` | %s | %s |" % (f["item"], f["status"], f["detail"].replace("|", "/")))' "$DIR/report.json"
+            echo
+            echo "$NOTE"
+            if [ -n "$PUBLISHED" ]; then
+              echo
+              echo "Linha do selo para o README:"
+              echo
+              echo '```markdown'
+              echo "$MARKDOWN"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
   # Triagem:
   # - `needs-triage` aplicado por humano;
   # - `go` em issue aberto com `needs-triage` ou sem nenhum label de estado
