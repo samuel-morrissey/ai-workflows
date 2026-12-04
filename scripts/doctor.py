@@ -12,6 +12,7 @@ tem dependencia alem da biblioteca padrao.
 Subcomandos:
 
   check <owner/repo> [--json] [--only item,...] [--ref main]
+                     [--badge arquivo] [--from-workflow]
   fix   <owner/repo> [--json] [--only item,...] [--ref main]
   check --all <owner> [<owner>...]      todos os repositorios com o topic
   fix   --all <owner> [<owner>...]      `ai-workflows` de cada dono
@@ -44,10 +45,21 @@ AI_WORKFLOWS_CONFIG), com as chaves CLAUDE_CODE_OAUTH_TOKEN,
 EVIDENCE_ACCESS_KEY_ID, EVIDENCE_SECRET_ACCESS_KEY, EVIDENCE_BUCKET,
 EVIDENCE_PUBLIC_URL e EVIDENCE_ENDPOINT. Sem o arquivo, ou sem a chave, o
 item sai como `manual`, com o comando para fazer a mao.
+
+Selo do README: `check --badge <arquivo>` grava o estado do repositorio no
+formato do endpoint do shields.io (`configurado`, `desatualizado` quando o
+ai.yml difere do modelo, `incompleto` no resto, mais a data da conferencia) e
+acrescenta ao relatorio onde o arquivo mora no bucket de evidencias e a linha
+de Markdown do selo. Quem publica e o job `status` do router, uma vez por
+dia. O token de um workflow nao lista secrets nem variaveis: com
+`--from-workflow` eles vem do ambiente do job, `DOCTOR_SECRET_<NOME>=true`
+para cada secret que chegou preenchido e `DOCTOR_VAR_<NOME>=<valor>` para
+cada variavel.
 """
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import re
@@ -55,6 +67,7 @@ import subprocess
 import sys
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -99,6 +112,13 @@ FLOW_LABELS = {
 }
 TYPE_LABELS = {"bug", "feature", "feat", "infra", "docs", "refactor", "task", "enhancement"}
 STATUS_ORDER = {"falta": 0, "diverge": 1, "manual": 2, "info": 3, "ok": 4}
+PENDING = ("falta", "diverge", "manual")
+# Selo do README: rotulo, nome do arquivo no bucket (em <owner>/<repo>/) e o
+# prefixo das variaveis de ambiente de --from-workflow.
+BADGE_LABEL = "ai-workflows"
+BADGE_OBJECT = "ai-workflows.json"
+ENV_SECRET = "DOCTOR_SECRET_"
+ENV_VAR = "DOCTOR_VAR_"
 
 
 class DoctorError(Exception):
@@ -309,7 +329,48 @@ class Finding:
 
 
 def exit_code(findings):
-    return 1 if any(f.status in ("falta", "diverge", "manual") for f in findings) else 0
+    return 1 if any(f.status in PENDING for f in findings) else 0
+
+
+def badge(findings, today):
+    """Selo do repositorio no formato do endpoint do shields.io. O ai.yml
+    fora do modelo vence os outros itens: e o que "desatualizado" quer dizer.
+    A data e a da conferencia, para um selo parado nao passar por atual."""
+    pending = {f.item: f.status for f in findings if f.status in PENDING}
+    if pending.get("ai-yml") in ("diverge", "manual"):
+        message, color = "desatualizado", "orange"
+    elif pending:
+        message, color = "incompleto", "red"
+    else:
+        message, color = "configurado", "brightgreen"
+    return {"schemaVersion": 1, "label": BADGE_LABEL, "message": f"{message} · {today}", "color": color}
+
+
+def badge_report(repo, findings, today=None):
+    """O selo, onde ele mora no bucket de evidencias e a linha de Markdown
+    que o mostra. Sem bucket com URL publica nao ha onde publicar: `url` e
+    `markdown` saem vazios."""
+    today = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    bucket, public_url, endpoint, _ = effective_bucket(repo)
+    bucket, public_url, endpoint = ((v or "").strip() for v in (bucket, public_url, endpoint))
+    obj = f"{repo.full}/{BADGE_OBJECT}"
+    url = markdown = ""
+    if bucket and public_url:
+        url = f"{public_url.rstrip('/')}/{obj}"
+        image = "https://img.shields.io/endpoint?url=" + urllib.parse.quote(url, safe="")
+        markdown = f"[![{BADGE_LABEL}]({image})](https://github.com/{repo.full}/actions/workflows/ai.yml)"
+    return {"file": badge(findings, today), "bucket": bucket, "endpoint": endpoint, "object": obj,
+            "url": url, "markdown": markdown}
+
+
+def workflow_secrets(env):
+    """Secrets que o job recebeu preenchidos (--from-workflow)."""
+    return {k[len(ENV_SECRET):]: "workflow" for k, v in env.items() if k.startswith(ENV_SECRET) and v == "true"}
+
+
+def workflow_vars(env):
+    """Variaveis que o job recebeu com valor (--from-workflow)."""
+    return {k[len(ENV_VAR):]: ("workflow", v) for k, v in env.items() if k.startswith(ENV_VAR) and v}
 
 
 def render_report(repo, findings, actions=None):
@@ -333,7 +394,7 @@ def render_report(repo, findings, actions=None):
 class Repo:
     """Tudo que os itens compartilham sobre o repositorio alvo."""
 
-    def __init__(self, full, ref, template_path=None, config_env_path=None):
+    def __init__(self, full, ref, template_path=None, config_env_path=None, from_workflow=False):
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", full):
             raise DoctorError(f"repositorio invalido: {full} (esperado owner/repo)")
         self.full = full
@@ -377,6 +438,11 @@ class Repo:
                 self.config_error = str(exc)
         self._vars = None
         self._secrets = None
+        # O token de um workflow nao lista secrets nem variaveis: o job diz
+        # pelo ambiente quais chegaram a ele (--from-workflow).
+        if from_workflow:
+            self._vars = (workflow_vars(os.environ), [])
+            self._secrets = (workflow_secrets(os.environ), [])
 
     # Valor efetivo de uma chave: arquivo, senao inline do ai.yml
     def effective(self, key):
@@ -794,7 +860,7 @@ def run_checks(repo, only):
 
 
 def run_repo(full, args):
-    repo = Repo(full, args.ref, args.template, args.config_env)
+    repo = Repo(full, args.ref, args.template, args.config_env, args.from_workflow)
     findings = run_checks(repo, args.only)
     actions = []
     if args.command == "fix":
@@ -806,7 +872,7 @@ def run_repo(full, args):
                     actions.append(f"[{f.item}] falhou: {exc}")
         if actions:
             # Releitura depois das correcoes: o relatorio final e o estado real
-            repo = Repo(full, args.ref, args.template, args.config_env)
+            repo = Repo(full, args.ref, args.template, args.config_env, args.from_workflow)
             findings = run_checks(repo, args.only)
         else:
             actions.append("nada a corrigir")
@@ -832,9 +898,15 @@ def main(argv=None):
     parser.add_argument("--template", help="arquivo local com o modelo do ai.yml (em vez de baixar)")
     parser.add_argument("--config-env", help="arquivo .env com secrets e variaveis do dono")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--badge", metavar="ARQUIVO",
+                        help="grava o selo do README (endpoint do shields.io) e soma ao relatorio onde ele mora")
+    parser.add_argument("--from-workflow", action="store_true",
+                        help=f"secrets e variaveis vem do ambiente do job ({ENV_SECRET}<NOME>=true, {ENV_VAR}<NOME>=<valor>)")
     args = parser.parse_args(argv)
     if bool(args.repo) == bool(args.all):
         parser.error("informe owner/repo ou --all <owner>...")
+    if args.badge and (args.all or args.command != "check"):
+        parser.error("--badge vale so para `check <owner/repo>`")
     if args.only:
         args.only = [i.strip() for i in args.only.split(",") if i.strip()]
         bad = [i for i in args.only if i not in ITEMS]
@@ -850,11 +922,21 @@ def main(argv=None):
         for full in targets:
             repo, findings, actions = run_repo(full, args)
             worst = max(worst, exit_code(findings))
+            report = None
+            if args.badge:
+                report = badge_report(repo, findings)
+                with open(args.badge, "w", encoding="utf-8") as fh:
+                    json.dump(report["file"], fh, ensure_ascii=False)
             if args.json:
                 results.append({"repo": full, "default_branch": repo.default_branch, "owner_type": "org" if repo.is_org else "user",
                                 "findings": [f.as_dict() for f in findings], "actions": actions, "exit": exit_code(findings)})
+                if report:
+                    results[-1]["badge"] = report
             else:
                 print(render_report(full, findings, actions if args.command == "fix" else None))
+                if report:
+                    print(f"  selo: {report['file']['message']}")
+                    print(f"    {report['markdown'] or 'sem bucket com URL publica: nao ha onde publicar o selo'}")
         if args.json:
             print(json.dumps(results if args.all else results[0], ensure_ascii=False, indent=2))
         return worst

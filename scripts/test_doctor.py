@@ -38,6 +38,10 @@ from test_undo import (  # noqa: E402,F401
 from test_advance import (  # noqa: E402,F401
     AiYml as AdvanceAiYml, ChainedUndo as AdvanceChainedUndo, Check as AdvanceCheck, Docs as AdvanceDocs,
     DoctorConfig as AdvanceDoctorConfig, Router as AdvanceRouter, Run as AdvanceRun, Shape as AdvanceShape)
+from test_status import (  # noqa: E402,F401
+    AiYml as StatusAiYml, Badge as StatusBadge, BadgeReport as StatusBadgeReport, Cli as StatusCli,
+    Docs as StatusDocs, FromWorkflow as StatusFromWorkflow, Router as StatusRouter, Run as StatusRun,
+    Shape as StatusShape)
 from test_metrics import (  # noqa: E402,F401
     Compare as MetricsCompare, Mapping as MetricsMapping, Readme as MetricsReadme, Run as MetricsRun, Session as MetricsSession,
     Shape as MetricsShape, Subagents as MetricsSubagents, Transcript as MetricsTranscript)
