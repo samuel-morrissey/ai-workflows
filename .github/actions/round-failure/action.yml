@@ -40,6 +40,20 @@ inputs:
       .github/ai-workflows.yml, no checkout do consumidor, vence.
     required: false
     default: ""
+  modo:
+    description: >-
+      `falha` (padrao): um passo falhou, e o comentario diz qual, lido da
+      run. `interrompida`: a run morreu antes de terminar (runner perdido ou
+      run cancelada), e o comentario diz isso sem procurar o passo. E o modo
+      da round-cleanup.
+    required: false
+    default: "falha"
+  nota:
+    description: >-
+      Linha a mais no comentario, antes do link da run (ex.: o `undo` nao
+      processado). Vazio: nenhuma.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -56,6 +70,8 @@ runs:
         RETOMAR: ${{ inputs.retomar }}
         MENCIONAR: ${{ inputs.mencionar }}
         DEFAULT_RESPONSIBLE: ${{ inputs.default_responsible }}
+        MODO: ${{ inputs.modo }}
+        NOTA: ${{ inputs.nota }}
         # A resolucao vem junto com a action, na mesma ref: a raiz do
         # repositorio fica tres niveis acima de .github/actions/round-failure.
         RESPONSIBLE_PY: ${{ github.action_path }}/../../../scripts/responsible.py
@@ -69,20 +85,26 @@ runs:
           exit 0
         fi
         RUN_URL="${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}"
-        # O nome do passo vem da propria run (actions: read), filtrando o
-        # job deste runner; todo outro job desta tentativa e o fallback.
-        # Sem resposta da API, o comentario sai so com o link.
-        STEP=$(gh api "repos/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" 2>/dev/null \
-          | jq -r --arg runner "$RUNNER_NAME" '
-              [.jobs[] | select(.runner_name == $runner)] as $mine
-              | (if ($mine | length) > 0 then $mine else .jobs end)
-              | [.[].steps[]? | select(.conclusion == "failure") | .name]
-              | first // empty' 2>/dev/null) || STEP=""
-        if [ -n "$STEP" ]; then
-          ONDE="no passo **${STEP}**"
+        if [ "${MODO:-}" = "interrompida" ]; then
+          # A run morreu sem um passo com falha para ler: so a frase muda.
+          FRASE="A rodada de **${ETAPA}** foi interrompida (runner perdido ou run cancelada) antes de terminar."
         else
-          echo "::warning::Nao consegui ler pela API qual passo falhou; o comentario sai so com o link da run."
-          ONDE="em um passo que nao consegui identificar (veja o log)"
+          # O nome do passo vem da propria run (actions: read), filtrando o
+          # job deste runner; todo outro job desta tentativa e o fallback.
+          # Sem resposta da API, o comentario sai so com o link.
+          STEP=$(gh api "repos/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" 2>/dev/null \
+            | jq -r --arg runner "$RUNNER_NAME" '
+                [.jobs[] | select(.runner_name == $runner)] as $mine
+                | (if ($mine | length) > 0 then $mine else .jobs end)
+                | [.[].steps[]? | select(.conclusion == "failure") | .name]
+                | first // empty' 2>/dev/null) || STEP=""
+          if [ -n "$STEP" ]; then
+            ONDE="no passo **${STEP}**"
+          else
+            echo "::warning::Nao consegui ler pela API qual passo falhou; o comentario sai so com o link da run."
+            ONDE="em um passo que nao consegui identificar (veja o log)"
+          fi
+          FRASE="A rodada de **${ETAPA}** falhou fora do que a skill registra, ${ONDE}."
         fi
         # Quem o comentario marca. Na correcao de PR, quem disparou a rodada;
         # no resto, o responsavel do issue (scripts/responsible.py, que le
@@ -110,9 +132,11 @@ runs:
         fi
         BODY="## Rodada com falha
 
-        A rodada de **${ETAPA}** falhou fora do que a skill registra, ${ONDE}.
+        ${FRASE}
         ${QUEM:+
         ${QUEM}
+        }${NOTA:+
+        ${NOTA}
         }
         Run: ${RUN_URL}
 
