@@ -1,0 +1,78 @@
+name: Limpar rodada interrompida
+description: >-
+  Depois da etapa, limpa a rodada que morreu sem rodar os passos de limpeza
+  do worker (runner perdido ou run cancelada): tira o work-in-progress, comenta
+  a Rodada com falha no modo "interrompida" e, numa cadeia de sub-tasks, para
+  a cadeia do pai.
+
+# Chamada por um job do router que roda depois do job da etapa, no mesmo
+# workflow run: a run que morreu e esta (github.run_id), e a round-marker
+# gravou o run_id dela no item. Age so com os tres: resultado `cancelled` ou
+# `failure`, item ainda com work-in-progress e marcador mais recente do item
+# desta run. Fora disso nao muda nada; o log diz por que. A decisao, os
+# labels e a cadeia do pai sao do scripts/interrupted.py (`cleanup`); o
+# comentario e da round-failure, no modo `interrompida`. Nunca falha o job.
+# Exige `issues: write` (e `pull-requests: write` no pr-fix) no chamador.
+
+inputs:
+  etapa:
+    description: "Nome da etapa no comentario (ex.: triagem, implementacao)."
+    required: true
+  result:
+    description: >-
+      Resultado do job da etapa (needs.<job>.result): success, failure,
+      cancelled ou skipped.
+    required: true
+  retomar:
+    description: Fim da frase "Veja o log da run, corrija a causa e ...".
+    required: false
+    default: "aplique `go` de novo. Esta falha nao mudou o label de estado."
+  default_responsible:
+    description: >-
+      Input default_responsible do workflow, para a mencao do comentario e do
+      aviso de cadeia parada.
+    required: false
+    default: ""
+  number:
+    description: >-
+      Issue ou PR da rodada. Vazio: vale o numero do evento (issue, PR ou
+      client_payload.issue), como na round-failure.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Limpar rodada interrompida
+      id: limpar
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        NUMBER: ${{ inputs.number }}
+        EVENT_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        PAYLOAD_NUMBER: ${{ github.event.client_payload.issue }}
+        RESULT: ${{ inputs.result }}
+        ETAPA: ${{ inputs.etapa }}
+        DEFAULT_RESPONSIBLE: ${{ inputs.default_responsible }}
+        RUN_ID: ${{ github.run_id }}
+        # O script vem junto com a action, na mesma ref: a raiz do
+        # repositorio fica tres niveis acima de .github/actions/round-cleanup.
+        INTERRUPTED_PY: ${{ github.action_path }}/../../../scripts/interrupted.py
+      run: |
+        NUMBER="${NUMBER:-${EVENT_NUMBER:-$PAYLOAD_NUMBER}}"
+        python3 -I "$INTERRUPTED_PY" cleanup "$NUMBER" --result "$RESULT" --run-id "$RUN_ID" \
+          --etapa "$ETAPA" --default "$DEFAULT_RESPONSIBLE" \
+          || echo "::warning::A limpeza da rodada interrompida falhou no #${NUMBER}; nada foi comentado."
+
+    - name: Comentar rodada interrompida
+      if: steps.limpar.outputs.comment == 'true'
+      continue-on-error: true
+      uses: samuel-morrissey/ai-workflows/.github/actions/round-failure@main
+      with:
+        modo: interrompida
+        number: ${{ steps.limpar.outputs.number }}
+        nota: ${{ steps.limpar.outputs.nota }}
+        etapa: ${{ inputs.etapa }}
+        retomar: ${{ inputs.retomar }}
+        default_responsible: ${{ inputs.default_responsible }}
