@@ -73,11 +73,12 @@ Dois ramos, pelo que quem chama passa:
    gh pr create --base <base> --head <head> --title "<titulo>" --body-file <arquivo-temporario>
    ```
 
-   O humano revisa o PR, nao o rascunho. A unica pergunta que a `to-pr`
-   ainda faz antes de abrir (referencia ambigua) e o aviso de idioma da casa
-   diferente nao tem quem responda aqui: decida pelo melhor
-   palpite e registre a decisao numa linha do comentario que quem chamou
-   posta no issue.
+   O humano revisa o PR, nao o rascunho. As perguntas que a `to-pr`
+   ainda faz antes de abrir (referencia ambigua, motivo da mudanca que nao
+   aparece em lugar nenhum) e o aviso de idioma da casa diferente nao tem
+   quem responda aqui: decida pelo melhor palpite e registre a decisao numa
+   linha do comentario que quem chamou posta no issue. O **Por quê** sai do
+   issue e do diff, sem nada que eles nao sustentem.
 
 5. **Autoria.** Titulo e corpo seguem a regra de ghostwriter da `to-pr`: o
    corpo termina na ultima secao de conteudo, sem rodape "Generated with",
