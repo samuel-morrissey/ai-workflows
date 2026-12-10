@@ -1955,7 +1955,10 @@ class ToPrOpensDirectly(unittest.TestCase):
     def test_create_descreve_os_casos_de_borda(self):
         create = " ".join(self.create().split())
         self.assertIn("only the text", create)
-        self.assertIn("ambiguous reference is the only question", create)
+        self.assertIn("Two questions may come before opening", create)
+        self.assertIn("neither is approval of the text", create)
+        self.assertIn("An ambiguous reference", create)
+        self.assertIn("ask once why the change is being made", create)
         self.assertIn("after opening", create)
         self.assertIn("If `gh pr create` fails", create)
         self.assertIn("exact error", create)
@@ -1965,8 +1968,33 @@ class ToPrOpensDirectly(unittest.TestCase):
         step4 = text.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
         self.assertNotIn("mostrar e perguntar", step4)
         self.assertNotIn("vira:", step4)
-        self.assertIn("melhor\n   palpite", step4)
+        self.assertIn("melhor palpite", " ".join(step4.split()))
         self.assertIn("registre a decisao", step4)
+
+    def test_template_tem_por_que_depois_do_resumo(self):
+        template = (SKILLS / "to-pr" / "TEMPLATE.md").read_text()
+        block = template.split("```markdown\n", 1)[1].split("\n```\n", 1)[0]
+        headings = [l for l in block.splitlines() if l.startswith("## ")]
+        self.assertEqual(headings[:3], ["## Resumo", "## Por quê", "## Evidências"])
+        resumo = " ".join(block.split("## Resumo", 1)[1].split("## Por quê", 1)[0].split())
+        self.assertNotIn("what changes and why", resumo)
+        self.assertIn("Relacionado: #<issue>", resumo)
+        tests = template.split("\n## Section tests\n", 1)[1]
+        por_que = [l for l in tests.splitlines() if l.startswith("- **Por quê**")][0]
+        self.assertIn("never empty and has no declaration", por_que)
+        self.assertIn("ask once before opening", por_que)
+        self.assertNotIn("Declaration:", por_que)
+
+    def test_create_coleta_o_motivo_ao_ler_o_range(self):
+        create = " ".join(self.create().split())
+        step1 = create.split("**Read the range.**", 1)[1].split("**Match the house style", 1)[0]
+        self.assertIn("it fills **Por quê**", step1)
+
+    def test_remote_to_pr_escreve_o_por_que_sem_perguntar(self):
+        text = (SKILLS / "remote-to-pr" / "SKILL.md").read_text()
+        step4 = " ".join(text.split("\n4. ", 1)[1].split("\n5. ", 1)[0].split())
+        self.assertIn("motivo da mudanca", step4)
+        self.assertIn("O **Por quê** sai do issue e do diff", step4)
 
     def test_readme_diz_que_abre_direto(self):
         readme = (ROOT / "README.md").read_text()

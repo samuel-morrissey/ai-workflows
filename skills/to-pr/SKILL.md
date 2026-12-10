@@ -31,7 +31,7 @@ State the resolved pair back to the user in one line before doing anything else,
 
 ### Steps
 
-1. **Read the range.** `git log <base>..<head>` and `git diff <base>...<head> --stat`, then read the diff itself for anything you cannot describe from the stat alone. Done when every commit in the range is accounted for in your understanding — not just the ones with clear messages. While reading, collect every issue or ticket reference you find — see **Linking issues and tickets** below.
+1. **Read the range.** `git log <base>..<head>` and `git diff <base>...<head> --stat`, then read the diff itself for anything you cannot describe from the stat alone. Done when every commit in the range is accounted for in your understanding — not just the ones with clear messages. While reading, collect every issue or ticket reference you find — see **Linking issues and tickets** below. Collect the reason for the change as well — the problem it solves and who felt it — from the linked issue, the commit messages and the conversation, in that order: it fills **Por quê**.
 
 2. **Match the house style for the title.** Read the last handful of merged PR titles (`gh pr list --state merged --limit 10 --json title`) and follow the title format you find. Absent any signal, default to Conventional Commits (`feat: `, `fix: `, `chore: `…). The body's sections come from [`TEMPLATE.md`](TEMPLATE.md) alone, whatever the merged PRs look like. Language stays Brazilian Portuguese regardless; if the merged PRs are written in another language, say so in one line of the final message, after opening, so the user can ask for an adjustment.
 
@@ -45,7 +45,7 @@ State the resolved pair back to the user in one line before doing anything else,
 5. **Push and open** — without asking for approval of the text. Push `head` if the remote lacks it or is behind, then `gh pr create --base <base> --head <head>`. Pass the body via `--body-file` with a temp file — heredocs and inline quoting mangle multi-line markdown. Then report the PR URL, the resolved base/head pair, and the issues or tickets it is linked to, after the `closingIssuesReferences` check (see **Linking issues and tickets**).
 
    - **The user asked for only the text** ("só o rascunho", "não abra o PR"): print the resolved base/head and the full draft in the chat and stop — the remote stays untouched.
-   - **An ambiguous reference is the only question** before opening (two candidate issues, a number with no tracker): ask it and open after the answer, because a wrong `Closes` closes the wrong issue on merge. It is not approval of the text.
+   - **Two questions may come before opening**, and neither is approval of the text. An ambiguous reference (two candidate issues, a number with no tracker): ask it and open after the answer, because a wrong `Closes` closes the wrong issue on merge. A reason that the issue, the commits and the conversation do not give: ask once why the change is being made and open after the answer, because **Por quê** is never empty and never invented.
    - **If `gh pr create` fails** (a PR for the head is already open, empty range, push refused): report the exact error and print the draft, without trying to work around it.
 
 ## Linking issues and tickets
